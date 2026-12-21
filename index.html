@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="hop!">
+<meta name="theme-color" content="#0B3B24">
+<link rel="apple-touch-icon" href="icone.png">
+<link rel="manifest" href="manifest.json">
+<title>hop!</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 17px/1.4 -apple-system, system-ui, sans-serif; background: #0B3B24; color: #fff;
+         padding: env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + 16px); }
+  h1 { margin: 14px 0 10px; }
+  h1 img { height: 64px; display: block; }
+  textarea { width: 100%; min-height: 110px; font: inherit; padding: 12px; border-radius: 14px; border: 0;
+             background: #124D31; color: inherit; resize: vertical; }
+  textarea:focus, #chercher:focus { outline: 2px solid #1FFF80; }
+  textarea::placeholder, #chercher::placeholder { color: #8FBFA3; }
+  .boutons { display: flex; gap: 10px; margin: 10px 0 20px; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 14px; padding: 14px; cursor: pointer; }
+  #micro { flex: 0 0 64px; background: #009A44; color: #fff; font-size: 24px; }
+  #micro.actif { background: #fff; }
+  #ajouter { flex: 1; background: #1FFF80; color: #0B3B24; font-weight: 800; }
+  #chercher { width: 100%; font: inherit; padding: 10px 12px; border-radius: 12px; border: 0; background: #124D31;
+              color: inherit; margin-bottom: 12px; }
+  ul { list-style: none; padding: 0; margin: 0; }
+  li { background: #124D31; border-left: 4px solid #1FFF80; border-radius: 14px; padding: 12px 14px; margin-bottom: 10px; white-space: pre-wrap; }
+  li small { display: flex; justify-content: space-between; color: #8FBFA3; margin-top: 6px; }
+  li small button { background: none; color: #8FBFA3; padding: 0; font-weight: 400; font-size: 14px; }
+  #info { color: #1FFF80; font-size: 14px; min-height: 1.4em; }
+</style>
+</head>
+<body>
+<h1><img src="logo.svg" alt="hop!"></h1>
+<textarea id="texte" placeholder="Note ton idée… (ou 🎤 pour la dire)" autofocus></textarea>
+<div class="boutons">
+  <button id="micro" aria-label="Dicter">🎤</button>
+  <button id="ajouter">Ajouter</button>
+</div>
+<p id="info"></p>
+<input id="chercher" type="search" placeholder="Chercher dans mes notes">
+<ul id="liste"></ul>
+
+<script>
+const CLE = 'idees-notes';
+const lire = () => JSON.parse(localStorage.getItem(CLE) || '[]');
+const ecrire = n => localStorage.setItem(CLE, JSON.stringify(n));
+const $ = id => document.getElementById(id);
+
+// Synchro avec le serveur hop-notes (où le raccourci Siri dépose aussi ses notes).
+// Le code secret arrive une fois par le lien d'installation (#k=…) puis reste sur le téléphone.
+const SERVEUR = 'https://hop-notes.billowing-math-c8b4.workers.dev/n/';
+const k = new URLSearchParams(location.hash.slice(1)).get('k');
+// le lien garde son #k=… : l'iPhone le reprend tel quel quand on l'ajoute à l'écran d'accueil
+if (k) localStorage.setItem('hop-code', k);
+const CODE = localStorage.getItem('hop-code');
+const attente = () => JSON.parse(localStorage.getItem('hop-attente') || '{"ajout":[],"suppr":[]}');
+const garder = a => localStorage.setItem('hop-attente', JSON.stringify(a));
+
+async function synchro() {
+  if (!CODE) return;
+  const a = attente();
+  try {
+    const r = await fetch(SERVEUR + CODE, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(a) });
+    if (!r.ok) throw new Error(r.status);
+    const etat = await r.json();
+    // ce qui a été mis en attente pendant l'envoi reste à envoyer
+    const b = attente();
+    garder({ ajout: b.ajout.filter(n => !a.ajout.some(x => x.d === n.d)), suppr: b.suppr.filter(d => !a.suppr.includes(d)) });
+    const reste = attente();
+    ecrire([...reste.ajout, ...etat.notes.filter(n => !reste.suppr.includes(n.d))].sort((x, y) => y.d - x.d));
+    afficher();
+  } catch { /* hors ligne : on réessaiera au prochain passage */ }
+}
+
+function afficher() {
+  const q = $('chercher').value.toLowerCase();
+  $('liste').replaceChildren(...lire().filter(n => n.t.toLowerCase().includes(q)).map(n => {
+    const li = document.createElement('li');
+    li.textContent = n.t;
+    const pied = document.createElement('small');
+    pied.textContent = new Date(n.d).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' });
+    const suppr = document.createElement('button');
+    suppr.textContent = 'Supprimer';
+    suppr.onclick = () => {
+      if (!confirm('Supprimer cette note ?')) return;
+      ecrire(lire().filter(x => x.d !== n.d));
+      const a = attente(); a.suppr.push(n.d); a.ajout = a.ajout.filter(x => x.d !== n.d); garder(a);
+      afficher(); synchro();
+    };
+    pied.append(suppr);
+    li.append(pied);
+    return li;
+  }));
+}
+
+function ajouter() {
+  const t = $('texte').value.trim();
+  if (!t) return;
+  const n = { t, d: Date.now() };
+  ecrire([n, ...lire()]);
+  const a = attente(); a.ajout.push(n); garder(a);
+  $('texte').value = '';
+  $('info').textContent = 'Notée ✓';
+  afficher(); synchro();
+}
+
+$('ajouter').onclick = ajouter;
+$('chercher').oninput = afficher;
+
+// Dictée : reconnaissance vocale du navigateur si dispo, sinon le micro du clavier fait le travail.
+const Reco = window.SpeechRecognition || window.webkitSpeechRecognition;
+let reco = null;
+$('micro').onclick = () => {
+  if (!Reco) { $('texte').focus(); $('info').textContent = 'Appuie sur le 🎤 du clavier pour dicter.'; return; }
+  if (reco) { reco.stop(); return; }
+  reco = new Reco();
+  reco.lang = 'fr-FR';
+  reco.interimResults = true;
+  reco.continuous = true;
+  const avant = $('texte').value ? $('texte').value.trimEnd() + ' ' : '';
+  reco.onresult = e => { $('texte').value = avant + [...e.results].map(r => r[0].transcript).join(''); };
+  reco.onerror = e => { $('info').textContent = 'Micro indisponible (' + e.error + '), utilise le 🎤 du clavier.'; };
+  reco.onend = () => { reco = null; $('micro').classList.remove('actif'); };
+  reco.start();
+  $('micro').classList.add('actif');
+  $('info').textContent = 'Je t’écoute… appuie encore sur 🎤 pour arrêter.';
+};
+
+afficher();
+if (!CODE) {
+  $('info').textContent = 'Pas encore reliée au raccourci : touche ici pour coller ton code.';
+  $('info').onclick = () => { const c = (prompt('Ton code hop') || '').trim(); if (/^[A-Za-z0-9]{24,64}$/.test(c)) { localStorage.setItem('hop-code', c); location.reload(); } };
+}
+synchro();
+// au retour dans l'appli, récupérer ce que Siri a noté entre-temps
+document.addEventListener('visibilitychange', () => { if (!document.hidden) synchro(); });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>

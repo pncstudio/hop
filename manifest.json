@@ -1,0 +1,14 @@
+{
+ "name": "hop!",
+ "short_name": "hop!",
+ "display": "standalone",
+ "background_color": "#0B3B24",
+ "theme_color": "#0B3B24",
+ "icons": [
+  {
+   "src": "icone.png",
+   "sizes": "512x512",
+   "type": "image/png"
+  }
+ ]
+}
